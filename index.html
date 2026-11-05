@@ -21,7 +21,8 @@
 
 <p class="authors"><a href="https://bingaochen.github.io/">Bingao Chen</a><span class="author-space">&nbsp;&nbsp;</span> <a href="https://hq-fang.github.io/">Haoquan Fang</a><span class="author-space">&nbsp;&nbsp;</span> <a href="https://tml.stanford.edu/">C. Karen Liu</a></p>
 <p class="affiliation">Stanford University</p>
-<div class="links"><a class="button primary" href="https://github.com/bingaochen/Astra-on-RoboMME">Code <span>↗</span></a><a class="button" href="https://x.com/bingao_chen/status/2102148797786931563">X Thread <span>↗</span></a></div>
+<p class="affiliation">CoRL 2026 Agentic Robotics Workshop<br>CoRL 2026 RoboMem Workshop</p>
+<div class="links"><a class="button" href="https://arxiv.org/abs/2611.06184">Paper <span>↗</span></a><a class="button primary" href="https://github.com/bingaochen/Astra-on-RoboMME">Code <span>↗</span></a><a class="button" href="https://x.com/bingao_chen/status/2102148797786931563">X Thread <span>↗</span></a></div>
 </section>
 <nav class="section-nav" aria-label="Article sections">
 <a href="#idea">Introduction</a><a href="#method">Methods</a><a href="#results">Results</a><a href="#videos">Videos</a>
@@ -34,7 +35,7 @@
 </section>
 <section class="abstract-section" id="abstract" aria-labelledby="abstract-title">
 <h2 id="abstract-title">Abstract</h2>
-<p>Memory-augmented robotic manipulation uses past observations to guide present actions, requiring visual histories to be understood and translated into executable subtasks. We present a three-tier system: <strong>System 1</strong>, a low-level vision-language-action model (VLA), executes actions; <strong>System 2</strong>, GPT-6 Astra, performs high-level planning; and <strong>System 1.5</strong>, a small learned vision-language model, monitors subtask completion. Astra interprets the task and its visual context to generate a grounded subtask. The VLA executes this instruction over successive action chunks, while a small vision-language model checks whether the subtask has finished. Completion events trigger new planning calls, separating frequent progress checks from expensive high-level reasoning. This design brings Astra’s planning capabilities into a closed-loop controller while avoiding a new Astra request at every action chunk. On 800 official RoboMME test episodes across 16 tasks, the controller achieves 79.13% success with an average of 3.63 Astra calls per episode and an average wall-clock episode duration of 80.84 seconds. This nearly matches the 84.08% success rate of GroundSG+Oracle, an oracle-guided upper-bound reference for grounded-subgoal policies.</p>
+<p>Robotic manipulation often requires remembering information that is no longer visible, such as an object's location before occlusion or the order of a demonstrated action sequence. A large vision-language planner can read this history, but calling it before every action chunk is slow and costly. We present a three-tier system for the RoboMME benchmark. GPT-6 Astra (System 2) selects a grounded subtask from stored visual history, a π0.5 vision-language-action policy (System 1) executes it, and a fine-tuned Qwen3-VL-4B monitor (System 1.5) checks after each action chunk whether the subtask is finished. The instruction is kept until the monitor reports completion or a task-specific event occurs, while the policy keeps acting on new observations. On RoboMME, the system succeeds in 79.13% of episodes with an average of 3.63 Astra calls and 80.84 seconds per episode. This is 34.62 points above the best published non-oracle baseline and 4.95 points below GroundSG+Oracle, which gives the low-level policy ground-truth subgoals.</p>
 </section>
 <div class="article-layout"><div class="article">
 <section id="idea"><h2>1. Introduction</h2>
@@ -45,8 +46,8 @@
 </section>
 <section id="method"><h2>2. Methods</h2>
 <figure class="method-figure">
-<img src="assets/three-tiered-system-method-v2.png" width="1860" height="846" alt="Three-tier system control loop: System 2, GPT-6 Astra, generates a grounded subtask for System 1, fine-tuned π0.5. After 16 execution steps, System 1.5, fine-tuned Qwen3-VL-4B, checks completion. An incomplete subtask returns control to the VLA; completion triggers the next Astra planning call.">
-<figcaption><strong>Figure 1. Three-tier system.</strong> System 1 (fine-tuned π0.5) executes low-level actions, System 2 (GPT-6 Astra) plans grounded subtasks, and System 1.5 (fine-tuned Qwen3-VL-4B) monitors completion. The planner uses task instructions and visual history, while the monitor checks completion from recent observations. An incomplete subtask continues under the same instruction; completion triggers the next planning call.</figcaption>
+<img src="assets/three-tiered-system-method-v2.png" width="1860" height="846" alt="Three-tier system control loop: System 2, GPT-6 Astra, generates a grounded subtask for System 1, RoboMME’s grounded-subgoal π0.5 policy. After 16 execution steps, System 1.5, fine-tuned Qwen3-VL-4B, checks completion. An incomplete subtask returns control to the VLA; completion triggers the next Astra planning call.">
+<figcaption><strong>Figure 1. Three-tier system.</strong> System 1 (RoboMME’s grounded-subgoal π0.5 policy) executes low-level actions, System 2 (GPT-6 Astra) plans grounded subtasks, and System 1.5 (fine-tuned Qwen3-VL-4B) monitors progress. The planner uses task instructions and visual history, while the monitor checks completion from recent observations. An incomplete subtask continues under the same instruction; completion or a task-specific event triggers the next high-level decision.</figcaption>
 </figure>
 <p>The controller separates three decisions: <strong>what to do next, how to execute it, and when to move on.</strong> Astra plans a grounded subtask, the VLA carries it out, and a small visual monitor checks completion.</p>
 <p class="module-notation">Let <span class="math-inline">g</span> denote the task instruction, <span class="math-inline">o_t</span> the current observation, and <span class="math-inline">l_k</span> the active grounded subtask. Here, <span class="math-inline">t</span> indexes environment steps and <span class="math-inline">k</span> indexes subtasks.</p>
@@ -55,17 +56,17 @@
 <div class="module-equation" aria-label="High-level policy over grounded subtasks, conditioned on the current observation, memory, and task instruction.">\pi_{\mathrm{HL}}(l_k \mid o_t, m_t, g).</div>
 <p>The memory <span class="math-inline">m_t</span> collects relevant demonstration and execution history, together with subtask progress. This context helps Astra locate objects that have become hidden or follow a demonstrated action order. Each planning call combines that history with the current scene to select the next subtask.</p>
 <h3>2.2 System 1: Low-Level Action Execution</h3>
-<p>A π0.5 VLA fine-tuned for grounded-subgoal execution carries out the active subtask through a low-level policy,</p>
+<p>RoboMME’s grounded-subgoal π0.5 policy carries out the active subtask through a low-level policy,</p>
 <div class="module-equation" aria-label="Low-level policy over an action chunk, conditioned on the current observation, active subtask, and task instruction.">\pi_{\mathrm{LL}}(a_{t:t+H} \mid o_t, l_k, g).</div>
 <p>Here, <span class="math-inline">a_{t:t+H}</span> is an action chunk and <span class="math-inline">o_t</span> includes camera observations and robot state. The same <span class="math-inline">l_k</span> can guide multiple chunks: the instruction stays fixed while fresh observations guide the next actions.</p>
-<h3>2.3 System 1.5: Visual Completion Monitoring</h3>
-<p>A Qwen3-VL-4B model fine-tuned for completion detection predicts whether the active subtask has finished,</p>
-<div class="module-equation" aria-label="Completion prediction conditioned on visual context, the active subtask, and task instruction.">p_{\mathrm{MON}}(c_t \mid v_t, l_k, g), \qquad c_t \in \{0,1\}.</div>
-<p>The visual context <span class="math-inline">v_t</span> combines recent observations with a reference from the start of the subtask. The binary output indicates whether execution should continue or the planner should be consulted. <strong>This focused question lets the small model monitor execution while Astra handles task interpretation and planning.</strong></p>
+<h3>2.3 System 1.5: Visual Progress Monitoring</h3>
+<p>A Qwen3-VL-4B-Instruct model fine-tuned with LoRA on RoboMME demonstrations predicts a binary event for the active subtask,</p>
+<div class="module-equation" aria-label="Event prediction conditioned on visual context, the active subtask, and task instruction.">p_{\mathrm{MON}}(e_t \mid v_t, l_k, g), \qquad e_t \in \{0,1\}.</div>
+<p>The visual context <span class="math-inline">v_t</span> combines recent observations with a reference from the start of the subtask. In most tasks, the event marks completion. In StopCube it signals an approaching target, and in ButtonUnmaskSwap Astra verifies a reported completion of the second button press. <strong>This focused question lets the small model monitor execution while Astra handles task interpretation and planning.</strong></p>
 <h3>2.4 Event-Triggered Coordination</h3>
-<p>After each action chunk, the monitor determines whether to continue or request a new plan. A <code>false</code> result keeps the VLA working on the same instruction; a <code>true</code> result normally records completion and triggers Astra to select the next subtask. This loop ties replanning to detected progress instead of requesting a new plan after every action chunk.</p>
+<p>After each action chunk, the monitor determines whether to continue or request a new plan. A <code>false</code> result keeps the VLA working on the same instruction; a <code>true</code> result normally records completion and triggers Astra to select the next subtask. The StopCube timing event and the ButtonUnmaskSwap verification event send execution history to Astra before the system advances. This loop ties replanning to detected progress instead of requesting a new plan after every action chunk.</p>
 <div id="efficiency"><h3>2.5 Inference Efficiency</h3>
-<p>Frequent progress checks run through the local monitor, reserving Astra calls for initial planning and subtask transitions.</p>
+<p>Frequent progress checks run through the local monitor, reserving Astra calls for initial planning, subtask transitions, and task-specific events.</p>
 <p>We initially tried running Astra and the VLA asynchronously, allowing the VLA to continue executing while Astra planned the next subtask. In these preliminary tests, most episodes timed out: the VLA exhausted the 1,300-step budget before Astra returned the next subgoal. For the reported experiments, we therefore follow the synchronous execution used in RoboMME’s official two-system evaluation implementation, pausing the simulation during planner inference. These waits add wall-clock time but do not consume environment steps.</p>
 </div>
 </section>
@@ -95,7 +96,7 @@
 <tr><th scope="row">PatternLock</th><td>44</td><td>6</td><td>0</td><td>88.00%</td></tr>
 <tr><th scope="row">RouteStick</th><td>29</td><td>21</td><td>0</td><td>58.00%</td></tr></tbody><tfoot><tr><th scope="row">Overall</th><td>633</td><td>103</td><td>64</td><td>79.13%</td></tr></tfoot></table></div></div></details>
 <h3>3.3 Inference Usage</h3>
-<p>Our pipeline averages <strong>3.63 Astra calls per episode</strong>. A two-system controller calling Astra before every VLA action chunk would require an estimated <strong>24.62 calls per episode</strong> over the same recorded execution sequences. This corresponds to <strong>85.3% fewer Astra calls</strong>: the small local monitor handles frequent completion checks, allowing the VLA to reuse a subtask across multiple action chunks.</p>
+<p>Our pipeline averages <strong>3.63 Astra calls per episode</strong>, including planning and visual-verification requests. A two-system controller calling Astra before every VLA action chunk would require an estimated <strong>24.62 calls per episode</strong> over the same recorded execution sequences. This corresponds to <strong>85.3% fewer Astra calls</strong>: the small local monitor handles frequent completion checks, allowing the VLA to reuse a subtask across multiple action chunks.</p>
 <div id="videos"><h3>3.4 Hard-Task Successes</h3>
 <p>Successful <strong>hard-difficulty test episodes, with one featured task per suite</strong>. Expand each suite for the remaining examples. The central robot view plays continuously; System 1.5’s completion checks (<span class="monitor-false-key">red: false</span>; <span class="monitor-true-key">green: true</span>) and <span class="s2-key">System 2’s subgoals</span> update alongside it.</p>
 <p class="caption">Nine video-conditioned tasks begin with their archived input demonstration, followed by execution. Input frames are displayed at 30 fps; their original timing was not recorded. Execution plays at 30 environment steps/s; highlights mark logged updates and inference waits are omitted.</p>
@@ -210,7 +211,10 @@
   title  = {Can {Astra} Solve {RoboMME} without Breaking the Bank?},
   author = {Chen, Bingao and Fang, Haoquan and Liu, C. Karen},
   year   = {2026},
-  url    = {https://github.com/bingaochen/Astra-on-RoboMME}
+  eprint = {2611.06184},
+  archivePrefix = {arXiv},
+  primaryClass = {cs.RO},
+  url    = {https://arxiv.org/abs/2611.06184}
 }</code></pre>
 <a href="assets/citation.bib" download>Download BibTeX</a>
 </section>
